@@ -96,15 +96,31 @@ export async function initDatabase(): Promise<void> {
       const needsSsl =
         !/localhost|127\.0\.0\.1/i.test(env.databaseUrl) &&
         !/sslmode=disable/i.test(env.databaseUrl);
+      const sslConfig = needsSsl ? { ssl: { rejectUnauthorized: false } } : {};
+
       pgPool = new Pool({
         connectionString: env.databaseUrl,
         max: process.env.VERCEL ? 3 : 10,
         idleTimeoutMillis: 10000,
         connectionTimeoutMillis: 15000,
-        ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+        ...sslConfig,
       });
 
-      const client = await pgPool.connect();
+      const bootstrapUrl =
+        process.env.DATABASE_URL_UNPOOLED ||
+        process.env.POSTGRES_URL_NON_POOLING ||
+        env.databaseUrl;
+      const bootstrapPool =
+        bootstrapUrl === env.databaseUrl
+          ? pgPool
+          : new Pool({
+              connectionString: bootstrapUrl,
+              max: 1,
+              connectionTimeoutMillis: 15000,
+              ...sslConfig,
+            });
+
+      const client = await bootstrapPool.connect();
       try {
         await client.query('SELECT pg_advisory_lock($1)', [PG_INIT_LOCK_KEY]);
         const check = await client.query(
@@ -129,6 +145,9 @@ export async function initDatabase(): Promise<void> {
           .query('SELECT pg_advisory_unlock($1)', [PG_INIT_LOCK_KEY])
           .catch(() => {});
         client.release();
+        if (bootstrapPool !== pgPool) {
+          await bootstrapPool.end().catch(() => {});
+        }
       }
       return;
     }
