@@ -1,7 +1,7 @@
 # LifeLink - Blood Donor Management System
 
 **Course:** INS3044 – IT Project Management (Final Project – Topic 3)  
-**Live Prototype:** [https://life-link-khaki.vercel.app/](https://life-link-khaki.vercel.app/)
+**Live Prototype:** [https://life-link-vn.vercel.app/](https://life-link-vn.vercel.app/)
 
 ---
 
@@ -31,7 +31,7 @@ The prototype demonstrates the core workflows defined in the Project Scope and W
 ## Tech Stack & Architecture
 The repository is organized into a 3-tier full-stack architecture:
 
-* **Frontend (`/frontend`):** Built with **TypeScript** (React/Next.js) and deployed on **Vercel** for responsive UI/UX across desktop and mobile devices.
+* **Frontend (`/frontend`):** Built with **TypeScript** (React + Vite) and deployed on **Vercel** for responsive UI/UX across desktop and mobile devices.
 * **Backend (`/backend`):** RESTful API services handling business logic, validation, and data routing.
 * **Database (`/database`):** Relational database schema and stored procedures written in **PLpgSQL / PostgreSQL**.
 
