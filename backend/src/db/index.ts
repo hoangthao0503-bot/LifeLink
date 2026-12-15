@@ -21,7 +21,16 @@ let pgliteInstance: PGlite | null = null;
 let initPromise: Promise<void> | null = null;
 
 function getSqlDir(): string {
-  return path.resolve(__dirname, '../../../database');
+  const candidates = [
+    path.resolve(process.cwd(), 'database'),
+    path.resolve(__dirname, '../../../database'),
+    path.resolve(__dirname, '../../database'),
+    path.resolve(__dirname, '../database'),
+  ];
+  const found = candidates.find((dir) =>
+    fs.existsSync(path.join(dir, '01_schema.sql'))
+  );
+  return found ?? candidates[1];
 }
 
 async function runSingleSqlFile(
@@ -61,33 +70,73 @@ export async function runSqlFile(fileName: string): Promise<void> {
   await pgliteInstance!.exec(sql);
 }
 
+export function getStorageMode(): {
+  mode: 'postgres' | 'pglite-file' | 'pglite-memory';
+  persistent: boolean;
+} {
+  if (env.databaseUrl) {
+    return { mode: 'postgres', persistent: true };
+  }
+  const useMemory =
+    env.nodeEnv === 'test' ||
+    env.pgDataDir === 'memory://' ||
+    Boolean(process.env.VERCEL);
+  return useMemory
+    ? { mode: 'pglite-memory', persistent: false }
+    : { mode: 'pglite-file', persistent: true };
+}
+
+const PG_INIT_LOCK_KEY = 88421001;
+
 export async function initDatabase(): Promise<void> {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
     if (env.databaseUrl) {
-      pgPool = new Pool({ connectionString: env.databaseUrl });
-      const check = await pgPool.query(
-        `SELECT to_regclass('public.users') AS tbl`
-      );
-      if (!check.rows[0]?.tbl) {
-        await runSqlBootstrap(async (sql) => {
-          await pgPool!.query(sql);
-        });
-      } else {
-        const seeded = await pgPool.query<{ ok: boolean }>(
-          `SELECT EXISTS (SELECT 1 FROM audit_logs WHERE action = 'NATIONAL_SCALE_SEEDED') AS ok`
+      const needsSsl =
+        !/localhost|127\.0\.0\.1/i.test(env.databaseUrl) &&
+        !/sslmode=disable/i.test(env.databaseUrl);
+      pgPool = new Pool({
+        connectionString: env.databaseUrl,
+        max: process.env.VERCEL ? 3 : 10,
+        idleTimeoutMillis: 10000,
+        connectionTimeoutMillis: 15000,
+        ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+      });
+
+      const client = await pgPool.connect();
+      try {
+        await client.query('SELECT pg_advisory_lock($1)', [PG_INIT_LOCK_KEY]);
+        const check = await client.query(
+          `SELECT to_regclass('public.users') AS tbl`
         );
-        if (!seeded.rows[0]?.ok) {
-          await runSingleSqlFile(async (sql) => {
-            await pgPool!.query(sql);
-          }, '04_seed_vietnam_expansion.sql');
+        if (!check.rows[0]?.tbl) {
+          await runSqlBootstrap(async (sql) => {
+            await client.query(sql);
+          });
+        } else {
+          const seeded = await client.query<{ ok: boolean }>(
+            `SELECT EXISTS (SELECT 1 FROM audit_logs WHERE action = 'NATIONAL_SCALE_SEEDED') AS ok`
+          );
+          if (!seeded.rows[0]?.ok) {
+            await runSingleSqlFile(async (sql) => {
+              await client.query(sql);
+            }, '04_seed_vietnam_expansion.sql');
+          }
         }
+      } finally {
+        await client
+          .query('SELECT pg_advisory_unlock($1)', [PG_INIT_LOCK_KEY])
+          .catch(() => {});
+        client.release();
       }
       return;
     }
 
-    const useMemory = env.nodeEnv === 'test' || env.pgDataDir === 'memory://';
+    const useMemory =
+      env.nodeEnv === 'test' ||
+      env.pgDataDir === 'memory://' ||
+      Boolean(process.env.VERCEL);
     if (!useMemory) {
       fs.mkdirSync(env.pgDataDir, { recursive: true });
     }
@@ -111,7 +160,10 @@ export async function initDatabase(): Promise<void> {
         }, '04_seed_vietnam_expansion.sql');
       }
     }
-  })();
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
 
   return initPromise;
 }

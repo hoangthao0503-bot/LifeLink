@@ -40,6 +40,10 @@ export function errorHandler(
       res.status(400).json({ error: 'Tham chiếu dữ liệu không hợp lệ' });
       return;
     }
+    if (pgErr.code === '22P02') {
+      res.status(400).json({ error: 'Định dạng dữ liệu hoặc mã định danh không hợp lệ' });
+      return;
+    }
     if (pgErr.code === 'P0001' || pgErr.code === '23514') {
       res.status(400).json({ error: pgErr.message });
       return;

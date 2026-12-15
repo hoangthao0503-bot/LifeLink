@@ -152,15 +152,33 @@ router.patch(
       throw new AppError('Bệnh viện chỉ có quyền hủy yêu cầu đang chờ', 403);
     }
 
-    const updated = await query(
-      `UPDATE blood_requests
-       SET status = $1,
-           rejection_reason = COALESCE($2, rejection_reason),
-           reviewed_by = CASE WHEN $1 IN ('APPROVED', 'REJECTED') THEN $3 ELSE reviewed_by END
-       WHERE id = $4 AND status IN ('PENDING', 'APPROVED')
-       RETURNING *`,
-      [data.status, data.rejectionReason ?? null, req.user!.id, req.params.id]
-    );
+    const reviewerId =
+      data.status === 'APPROVED' || data.status === 'REJECTED' ? req.user!.id : null;
+
+    let updated;
+    if (req.user!.role === 'HOSPITAL') {
+      updated = await query(
+        `UPDATE blood_requests br
+         SET status = $1::request_status
+         FROM hospitals h
+         WHERE br.id = $2
+           AND br.hospital_id = h.id
+           AND h.user_id = $3
+           AND br.status = 'PENDING'
+         RETURNING br.*`,
+        [data.status, req.params.id, req.user!.id]
+      );
+    } else {
+      updated = await query(
+        `UPDATE blood_requests
+         SET status = $1::request_status,
+             rejection_reason = COALESCE($2, rejection_reason),
+             reviewed_by = COALESCE($3::uuid, reviewed_by)
+         WHERE id = $4 AND status IN ('PENDING', 'APPROVED')
+         RETURNING *`,
+        [data.status, data.rejectionReason ?? null, reviewerId, req.params.id]
+      );
+    }
 
     if (!updated.rows[0]) {
       throw new AppError('Không thể cập nhật trạng thái yêu cầu này', 400);

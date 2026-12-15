@@ -276,4 +276,74 @@ describe('LifeLink Blood Donor Management System API & DBMS Triggers', () => {
     expect(danangCampRes.status).toBe(200);
     expect(danangCampRes.body.campaigns.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('approves, rejects, and cancels blood requests without SQL type errors', async () => {
+    const inventoryToken = await loginAs('inventory@lifelink.vn');
+    const hospitalToken = await loginAs('hospital@lifelink.vn');
+    const adminToken = await loginAs('admin@lifelink.vn');
+
+    const createReq = async (patientName: string) => {
+      const res = await request(app)
+        .post('/api/requests')
+        .set('Authorization', `Bearer ${hospitalToken}`)
+        .send({
+          bloodType: 'O+',
+          componentType: 'RED_BLOOD_CELLS',
+          unitsRequested: 2,
+          urgency: 'URGENT',
+          patientName,
+          patientDiagnosis: 'Kiểm thử trạng thái yêu cầu',
+          neededBy: new Date(Date.now() + 3600000).toISOString(),
+        });
+      expect(res.status).toBe(201);
+      return res.body.request.id as string;
+    };
+
+    const reqForApprove = await createReq('BN Duyệt');
+    const reqForReject = await createReq('BN Từ chối');
+    const reqForCancel = await createReq('BN Hủy');
+
+    // Hospital cannot approve
+    const forbiddenApprove = await request(app)
+      .patch(`/api/requests/${reqForApprove}/status`)
+      .set('Authorization', `Bearer ${hospitalToken}`)
+      .send({ status: 'APPROVED' });
+    expect(forbiddenApprove.status).toBe(403);
+
+    // Inventory staff approves
+    const approveRes = await request(app)
+      .patch(`/api/requests/${reqForApprove}/status`)
+      .set('Authorization', `Bearer ${inventoryToken}`)
+      .send({ status: 'APPROVED' });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.request.status).toBe('APPROVED');
+    expect(approveRes.body.request.reviewed_by).toBeTruthy();
+
+    // Inventory staff rejects with reason
+    const rejectRes = await request(app)
+      .patch(`/api/requests/${reqForReject}/status`)
+      .set('Authorization', `Bearer ${inventoryToken}`)
+      .send({ status: 'REJECTED', rejectionReason: 'Tạm hết chế phẩm phù hợp' });
+    expect(rejectRes.status).toBe(200);
+    expect(rejectRes.body.request.status).toBe('REJECTED');
+    expect(rejectRes.body.request.rejection_reason).toBe('Tạm hết chế phẩm phù hợp');
+    expect(rejectRes.body.request.reviewed_by).toBeTruthy();
+
+    // Hospital cancels its own PENDING request
+    const cancelRes = await request(app)
+      .patch(`/api/requests/${reqForCancel}/status`)
+      .set('Authorization', `Bearer ${hospitalToken}`)
+      .send({ status: 'CANCELLED' });
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.request.status).toBe('CANCELLED');
+
+    // Admin can cancel an already-APPROVED request
+    const adminCancelRes = await request(app)
+      .patch(`/api/requests/${reqForApprove}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'CANCELLED' });
+    expect(adminCancelRes.status).toBe(200);
+    expect(adminCancelRes.body.request.status).toBe('CANCELLED');
+    expect(adminCancelRes.body.request.reviewed_by).toBeTruthy();
+  });
 });

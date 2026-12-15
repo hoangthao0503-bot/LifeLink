@@ -10,7 +10,8 @@ import requestsRoutes from './routes/requests.routes';
 import adminRoutes from './routes/admin.routes';
 import publicRoutes from './routes/public.routes';
 import { errorHandler } from './middleware/errorHandler';
-import { query } from './db';
+import { getStorageMode, query } from './db';
+import { asyncHandler } from './utils/asyncHandler';
 
 export function createApp() {
   const app = express();
@@ -19,10 +20,19 @@ export function createApp() {
   app.use(cors());
   app.use(express.json());
 
-  app.get('/api/health', async (_req, res) => {
-    await query('SELECT 1');
-    res.json({ status: 'ok', service: 'lifelink-api' });
-  });
+  app.get(
+    '/api/health',
+    asyncHandler(async (_req, res) => {
+      await query('SELECT 1');
+      const storage = getStorageMode();
+      res.json({
+        status: 'ok',
+        service: 'lifelink-api',
+        storage: storage.mode,
+        persistent: storage.persistent,
+      });
+    })
+  );
 
   app.use('/api/public', publicRoutes);
   app.use('/api/auth', authRoutes);
